@@ -1,0 +1,180 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Line } from 'react-chartjs-2';
+import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend } from 'chart.js';
+import './CropGrowthPrediction.css';
+import Papa from 'papaparse';
+
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
+
+const fetchCSVData = async (url) => {
+  const response = await fetch(url);
+  const reader = response.body.getReader();
+  const result = await reader.read();
+  const decoder = new TextDecoder('utf-8');
+  const csv = decoder.decode(result.value);
+
+  return new Promise((resolve) => {
+    Papa.parse(csv, {
+      header: true,
+      dynamicTyping: true,
+      complete: (results) => {
+        resolve(results.data);
+      }
+    });
+  });
+};
+
+const calculateAverageData = (data) => {
+  const sum = data.reduce((acc, curr) => {
+    acc.stemLength += curr['Stem Length'] || 0;
+    acc.leafCount += curr['Leaf Count'] || 0;
+    acc.leafWidth += curr['Leaf Width'] || 0;
+    acc.leafLength += curr['Leaf Length'] || 0;
+    acc.stemThickness += curr['Stem Thickness'] || 0;
+    return acc;
+  }, { stemLength: 0, leafCount: 0, leafWidth: 0, leafLength: 0, stemThickness: 0 });
+
+  const count = data.length;
+  return {
+    stemLength: sum.stemLength / count,
+    leafCount: Math.round(sum.leafCount / count),
+    leafWidth: sum.leafWidth / count,
+    leafLength: sum.leafLength / count,
+    stemThickness: sum.stemThickness / count,
+  };
+};
+
+const calculateModeData = (data) => {
+  const getMode = (arr) => {
+    const mode = {};
+    let max = 0, count = 0;
+
+    arr.forEach((item) => {
+      if (mode[item]) {
+        mode[item]++;
+      } else {
+        mode[item] = 1;
+      }
+
+      if (count < mode[item]) {
+        max = item;
+        count = mode[item];
+      }
+    });
+
+    return max;
+  };
+
+  return {
+    stemLength: getMode(data.map(item => item['Stem Length'])),
+    leafCount: getMode(data.map(item => item['Leaf Count'])),
+    leafWidth: getMode(data.map(item => item['Leaf Width'])),
+    leafLength: getMode(data.map(item => item['Leaf Length'])),
+    stemThickness: getMode(data.map(item => item['Stem Thickness'])),
+  };
+};
+
+const getBedData = (selectedBed, predictionBase, data1, data2, data3) => {
+  const selectedData = selectedBed === '1번 베드' ? data1 : selectedBed === '2번 베드' ? data2 : data3;
+  return predictionBase === 'average' ? calculateAverageData(selectedData) : calculateModeData(selectedData);
+};
+
+const predictGrowth = (current) => {
+    return {
+      stemLength: current.stemLength * 1.5,
+      leafCount: Math.floor(current.leafCount * 1.3),
+      leafWidth: current.leafWidth * 1.2,
+      leafLength: current.leafLength * 1.3,
+      stemThickness: current.stemThickness * 1.1,
+    };
+};
+
+const CropGrowthPrediction = () => {
+  const [selectedBed, setSelectedBed] = useState('1번 베드');
+  const [data1, setData1] = useState([]);
+  const [data2, setData2] = useState([]);
+  const [data3, setData3] = useState([]);
+  const [predictionBase, setPredictionBase] = useState('average'); // 'average' or 'mode'
+
+  useEffect(() => {
+    fetchCSVData('data1.csv').then(setData1);
+    fetchCSVData('data2.csv').then(setData2);
+    fetchCSVData('data3.csv').then(setData3);
+  }, []);
+
+  const currentData = useMemo(() => getBedData(selectedBed, predictionBase, data1, data2, data3), 
+    [selectedBed, predictionBase, data1, data2, data3]);
+
+
+  const predictedData = useMemo(() => currentData ? predictGrowth(currentData) : null, [currentData]);
+
+  const createChartData = (label, current, predicted) => ({
+    labels: ['현재', '1주 후 예측'],
+    datasets: [
+      {
+        label: label,
+        data: [current, predicted],
+        borderColor: 'rgba(75,192,192,1)',
+        backgroundColor: 'rgba(75,192,192,0.2)',
+      },
+    ],
+  });
+
+  const options = {
+    responsive: true,
+    plugins: {
+      legend: {
+        position: 'top',
+      },
+      title: {
+        display: true,
+        text: `${selectedBed}의 딸기 생장 예측 정보`,
+        font: {
+          size: 18,
+          weight: 'bold',
+        },
+      },
+    },
+    scales: {
+      y: {
+        beginAtZero: true,
+      },
+    },
+  };
+
+  return (
+    <div className="crop-growth-container">
+      <h2 className="crop-growth-title">농작물 성장 예측</h2>
+      <div className="bed-selection">
+        <button onClick={() => setSelectedBed('1번 베드')} className={selectedBed === '1번 베드' ? 'active' : ''}>1번 베드</button>
+        <button onClick={() => setSelectedBed('2번 베드')} className={selectedBed === '2번 베드' ? 'active' : ''}>2번 베드</button>
+        <button onClick={() => setSelectedBed('3번 베드')} className={selectedBed === '3번 베드' ? 'active' : ''}>3번 베드</button>
+      </div>
+      <div className="prediction-base-selection">
+        <button onClick={() => setPredictionBase('average')} className={predictionBase === 'average' ? 'active' : ''}>평균치 기준</button>
+        <button onClick={() => setPredictionBase('mode')} className={predictionBase === 'mode' ? 'active' : ''}>최빈값 기준</button>
+      </div>
+      {currentData && predictedData && (
+        <div className="charts-grid">
+          <div className="chart-item">
+            <Line data={createChartData('줄기 길이 (cm)', currentData.stemLength, predictedData.stemLength)} options={options} />
+          </div>
+          <div className="chart-item">
+            <Line data={createChartData('잎 수', currentData.leafCount, predictedData.leafCount)} options={options} />
+          </div>
+          <div className="chart-item">
+            <Line data={createChartData('잎 너비 (cm)', currentData.leafWidth, predictedData.leafWidth)} options={options} />
+          </div>
+          <div className="chart-item">
+            <Line data={createChartData('잎 길이 (cm)', currentData.leafLength, predictedData.leafLength)} options={options} />
+          </div>
+          <div className="chart-item">
+            <Line data={createChartData('줄기 두께 (mm)', currentData.stemThickness, predictedData.stemThickness)} options={options} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default CropGrowthPrediction;
